@@ -25,6 +25,17 @@ import { useComponentes } from '@/context/ComponentesContext'
 import { useProvisioningPolling } from '@/hooks/useProvisioningPolling'
 import { formatarData } from '@/lib/datas'
 import {
+  podeInativarConta,
+  podeInativarSolucao,
+  podeInativarOrganizacao,
+  podeExcluirOrganizacao,
+  podeExcluirConta,
+  podeExcluirSolucao,
+  textoBloqueio,
+  type Impedimento,
+  type ContextoVinculos,
+} from '@/lib/regrasCicloVida'
+import {
   startContractProvisioning,
   getContractProvisioning,
   deriveContractStatus,
@@ -35,6 +46,8 @@ import {
   solutions as mockSolutions,
   contracts as mockContracts,
   tiposLicenca as mockTiposLicenca,
+  users as mockUsers,
+  accountMembrosIds as mockAccountMembrosIds,
 } from '@/data/mock'
 import type { Account, Solution, Contract, Organization, Contact, TipoLicenca, User, ProvisioningOverallStatus } from '@/types'
 
@@ -98,29 +111,52 @@ export function OrganizacaoDetailPage() {
   const [showOrgUserDetail, setShowOrgUserDetail] = useState(false)
   const [userAccountsMap, setUserAccountsMap] = useState<Record<string, ContaVinculada[]>>({})
   useEffect(() => {
+    // Mock imediato (mesma estratégia dos demais dados desta tela) — sem isso,
+    // rodando sem backend, a aba Usuários e a regra de exclusão de conta por
+    // usuário vinculado (hipótese 3) não teriam dados.
+    setUserCount(mockUsers.length)
+    setOrgUsers(mockUsers)
+    setLoadingMetrics(false)
     api.getUsers()
       .then((users: User[]) => {
         setUserCount(users.length)
         setOrgUsers(users)
         setLoadingMetrics(false)
       })
-      .catch(() => setLoadingMetrics(false))
+      .catch(() => {})
   }, [])
 
-  // Carrega membros por conta para montar userAccountsMap (necessário para UsuarioDetailOrgSheet)
+  // Carrega membros por conta para montar userAccountsMap (necessário para
+  // UsuarioDetailOrgSheet e para a regra de exclusão de conta).
   useEffect(() => {
     if (accounts.length === 0) return
+
+    // Fallback local a partir de accountMembrosIds — usado quando a API não responde.
+    const mapaMock = (): Record<string, ContaVinculada[]> => {
+      const map: Record<string, ContaVinculada[]> = {}
+      for (const acc of accounts) {
+        for (const userId of mockAccountMembrosIds[acc.id] ?? []) {
+          ;(map[userId] ??= []).push({ account: acc, papel: 'member' })
+        }
+      }
+      return map
+    }
+    setUserAccountsMap(mapaMock())
+
     Promise.all(
       accounts.map(acc =>
         api.getAccountMembros(acc.id)
-          .then((mems: any[]) => mems.map(m => ({ userId: m.id as string, account: acc, papel: m.papel as 'member' | 'account_admin' })))
-          .catch(() => [] as { userId: string; account: Account; papel: 'member' | 'account_admin' }[])
+          .then((mems: any[]) => ({ acc, mems, ok: true as const }))
+          .catch(() => ({ acc, mems: [] as any[], ok: false as const }))
       )
     ).then(results => {
+      // Se NENHUMA chamada respondeu, mantém o fallback local.
+      if (results.every(r => !r.ok)) return
       const map: Record<string, ContaVinculada[]> = {}
-      results.flat().forEach(({ userId, account, papel }) => {
-        if (!map[userId]) map[userId] = []
-        map[userId].push({ account, papel })
+      results.forEach(({ acc, mems }) => {
+        mems.forEach((m: any) => {
+          ;(map[m.id as string] ??= []).push({ account: acc, papel: m.papel as 'member' | 'account_admin' })
+        })
       })
       setUserAccountsMap(map)
     })
@@ -154,6 +190,7 @@ export function OrganizacaoDetailPage() {
 
   // Delete solution modal
   const [solutionDeleteTarget, setSolutionDeleteTarget] = useState<Solution | null>(null)
+  const [solutionDeleteBlockedTarget, setSolutionDeleteBlockedTarget] = useState<Solution | null>(null)
 
   // Inativar solution modal
   const [solutionInativarTarget, setSolutionInativarTarget] = useState<Solution | null>(null)
@@ -411,7 +448,7 @@ export function OrganizacaoDetailPage() {
     if (!org) return
     try {
       await api.deleteOrganization(org.id)
-      toast('Organização excluída com sucesso.', 'success')
+      toast('Organização excluída.', 'success')
       setOrgExcluirModal(false)
       navigate('/organizacoes')
     } catch {
@@ -420,44 +457,103 @@ export function OrganizacaoDetailPage() {
     }
   }
 
-  // Org pode ser excluída permanentemente quando não tem soluções nem contratos
-  function orgCanDelete() {
-    return solutions.length === 0 && contracts.length === 0
+  // ── Regras de ciclo de vida (reunião 03/09/2026) ─────────────
+  // A lógica mora em src/lib/regrasCicloVida.ts; aqui só ligamos os vereditos
+  // aos modais. Inativação bottom-up; exclusão física só platform_admin, só
+  // para entidade ativa que nunca teve contrato e sem filhos.
+  const ctxVinculos: ContextoVinculos = { contas: accounts, solucoes: solutions, contratos: contracts }
+  const perfilExc = { isPlatformAdmin }
+
+  const vExcluirOrg    = org ? podeExcluirOrganizacao(org, ctxVinculos, perfilExc) : null
+  const vInativarOrg   = org ? podeInativarOrganizacao(org, ctxVinculos) : null
+  const vInativarConta  = (a: Account) => podeInativarConta(a, ctxVinculos)
+  const vExcluirConta   = (a: Account) => podeExcluirConta(a, ctxVinculos, perfilExc)
+  const vInativarSolucao = (s: Solution) => podeInativarSolucao(s, ctxVinculos)
+  const vExcluirSolucao  = (s: Solution) => podeExcluirSolucao(s, ctxVinculos, perfilExc)
+
+  // Abre o registro impeditivo listado no modal bloqueado — troca de aba e
+  // abre o sheet de detalhe correspondente (não há rotas próprias nesta tela).
+  function navegarParaImpedimento(imp: Impedimento) {
+    if (imp.tipo === 'conta') {
+      const a = accounts.find(x => x.id === imp.id)
+      if (a) { setTab('conta'); setSelectedAccount(a) }
+    } else if (imp.tipo === 'contrato') {
+      const c = contracts.find(x => x.id === imp.id)
+      if (c) { setTab('contrato'); setSelectedContract(c) }
+    } else if (imp.tipo === 'solucao') {
+      const s = solutions.find(x => x.id === imp.id)
+      if (s) { setTab('solucoes'); setSelectedSolution(s) }
+    }
   }
 
-  // Contas que ainda não passaram pela quarentena completa (exclusão definitiva) e
-  // contratos ainda não inativados — ambos bloqueiam a exclusão permanente da org.
-  function orgAccountsBlockingExclusao() {
-    return accounts.filter(a => !a.deletedAt)
+  // Gatilhos de ciclo de vida — chamados tanto do detail sheet (Regra 9) quanto
+  // do edit sheet. Fecham qualquer sheet aberto e abrem o modal certo.
+  function fechaSheets() { setSelectedAccount(null); setEditingAccount(null); setSelectedSolution(null); setEditingSolution(null); setSelectedContract(null); setEditingContract(null); setSheetEditOrg(false) }
+
+  function requestInativarOrg() {
+    fechaSheets()
+    if (vInativarOrg?.permitido) setOrgDeleteModal('inativar')
+    else setOrgInativarBlocked(true)
   }
-  function orgContractsBlockingExclusao() {
-    return contracts.filter(c => c.status !== 'Inativo')
+  function requestExcluirOrg() {
+    fechaSheets()
+    if (vExcluirOrg?.permitido) setOrgExcluirModal(true)
+    else setOrgExcluirBlocked(true)
+  }
+  function requestInativarConta(a: Account) {
+    fechaSheets()
+    if (vInativarConta(a).permitido) { setAccountInativarTarget(a); setAccountInativarModal(true) }
+    else setAccountInativarBlockedTarget(a)
+  }
+  function requestExcluirConta(a: Account) {
+    fechaSheets()
+    if (vExcluirConta(a).permitido) { setAccountExcluirTarget(a); setAccountExcluirModal(true) }
+    else setAccountExcluirBlockedTarget(a)
+  }
+  function requestExcluirSolucao(sol: Solution) {
+    fechaSheets()
+    if (vExcluirSolucao(sol).permitido) setSolutionDeleteTarget(sol)
+    else setSolutionDeleteBlockedTarget(sol)
   }
 
-  // Contas ativas (não inativas, não em quarentena) que bloqueiam a inativação da org
-  function orgActiveAccounts() {
-    return accounts.filter(a => !a.deletedAt && a.status !== 'Inativo')
+  // Monta as props do modal bloqueado a partir do veredito. A lista de
+  // impedimentos só é navegável quando o usuário pode resolvê-la (filhos ativos
+  // ou itens vinculados); em "já teve contrato" / "já inativada" a descrição
+  // basta e não há nada a fazer.
+  function propsBloqueio(
+    nivel: 'organizacao' | 'conta' | 'solucao',
+    v: import('@/lib/regrasCicloVida').Veredito | null,
+  ) {
+    const tb = v?.motivo ? textoBloqueio(nivel, v.motivo) : { titulo: '', descricao: '', verbo: 'excluir' as const }
+    const navegavel = v?.motivo === 'filhos-ativos' || v?.motivo === 'itens-vinculados'
+    // Em 'já teve contrato' / 'já inativada' não há nada a fazer — a descrição
+    // basta e listar os contratos (imortais) só polui.
+    const mostraLista = navegavel
+    return {
+      blockedTitle: tb.titulo,
+      blockedDescription: tb.descricao,
+      actionLabel: tb.verbo,
+      blocked: mostraLista ? (v?.impedimentos ?? []) : [],
+      onNavegar: navegavel ? navegarParaImpedimento : undefined,
+    }
   }
 
-  // Contratos ativos vinculados a esta conta (via contratante) que bloqueiam sua
-  // inativação — o vínculo conta↔solução existe apenas através do contrato.
-  // (hierarquia: Organização → Conta → Contrato — cada nível bloqueia no de baixo)
-  function accountActiveContracts(account: Account) {
-    return contracts.filter(c => c.contratante === account.name && c.status !== 'Inativo')
-  }
-
-  // Contratos ativos vinculados a esta solução que bloqueiam sua inativação
-  function solutionActiveContracts(solution: Solution) {
-    return contracts.filter(c => c.status !== 'Inativo' && c.objetos.some(o => o.solucao === solution.name))
-  }
-
+  // Reativação. Simétrica à inativação: confirma no toast. Sem backend a mudança
+  // é aplicada localmente e ainda assim é sucesso (ver `semBackend`); com backend
+  // respondendo erro, o estado não muda e o toast diz isso.
   async function handleActivateOrg() {
     if (!org) return
     try {
       const updated = await api.updateOrganization(org.id, { ...org, status: 'Ativo' })
       setOrg(updated)
-    } catch {
-      setOrg(prev => prev ? { ...prev, status: 'Ativo' } : prev)
+      toast('Organização ativada com sucesso.', 'success')
+    } catch (err) {
+      if (semBackend(err)) {
+        setOrg(prev => prev ? { ...prev, status: 'Ativo' } : prev)
+        toast('Organização ativada com sucesso.', 'success')
+      } else {
+        toast('Não foi possível ativar a organização. Tente novamente.', 'error')
+      }
     }
     setSheetEditOrg(false)
   }
@@ -479,33 +575,49 @@ export function OrganizacaoDetailPage() {
   }
 
   async function handleActivateAccount(account: Account) {
+    const aplicar = () => setAccounts(prev => prev.map(a => a.id === account.id ? { ...account, status: 'Ativo' } : a))
     try {
       const updated = await api.updateAccount(account.id, { ...account, status: 'Ativo' })
       setAccounts(prev => prev.map(a => a.id === updated.id ? updated : a))
-    } catch {
-      setAccounts(prev => prev.map(a => a.id === account.id ? { ...account, status: 'Ativo' } : a))
+      toast('Conta ativada com sucesso.', 'success')
+    } catch (err) {
+      if (semBackend(err)) {
+        aplicar()
+        toast('Conta ativada com sucesso.', 'success')
+      } else {
+        toast('Não foi possível ativar a conta. Tente novamente.', 'error')
+      }
     }
-    setEditingAccount(null)
+    setEditingAccount(null); setSelectedAccount(null)
   }
 
+  // `true` quando não houve resposta do backend — fetch rejeitado (offline) ou
+  // 5xx do proxy do Vite quando `npm run dev:server` não está rodando. Só nesse
+  // caso vale aplicar a mudança localmente, para o protótipo funcionar com o
+  // mock. Se o servidor RESPONDEU recusando (422 com motivo), a tela não pode
+  // fingir que a operação aconteceu — o erro real vai para o toast.
+  const semBackend = (e: unknown) =>
+    e instanceof TypeError || /^API error 5\d\d/.test(e instanceof Error ? e.message : '')
+
+  // Exclusão física de conta — hard delete real (reunião 03/09: sem quarentena).
   async function handleDeleteAccount(account: Account) {
+    const aplicar = () => setAccounts(prev => prev.filter(a => a.id !== account.id))
     try {
       await api.deleteAccount(account.id)
-      setAccounts(prev => prev.filter(a => a.id !== account.id))
-      toast('Conta excluída com sucesso.', 'success')
-    } catch {
-      setAccounts(prev => prev.filter(a => a.id !== account.id))
-      toast('Não foi possível excluir a conta. Verifique se existem soluções ou contratos vinculados.', 'error')
+      aplicar()
+      toast('Conta excluída.', 'success')
+    } catch (err) {
+      if (semBackend(err)) {
+        aplicar()
+        toast('Conta excluída.', 'success')
+      } else {
+        toast(err instanceof Error ? err.message : 'Não foi possível excluir a conta. Tente novamente.', 'error')
+      }
     }
     setAccountExcluirModal(false)
     setAccountExcluirTarget(null)
     setEditingAccount(null)
-  }
-
-  // Consistente com a mesma trava usada em "Inativar conta": só pode excluir
-  // (colocar em quarentena) uma conta sem contratos ativos vinculados a ela.
-  function accountCanDelete(account: Account) {
-    return accountActiveContracts(account).length === 0
+    setSelectedAccount(null)
   }
 
   async function handleInativarContract(contract: Contract) {
@@ -523,26 +635,39 @@ export function OrganizacaoDetailPage() {
   }
 
   async function handleActivateContract(contract: Contract) {
+    const aplicar = () => setContracts(prev => prev.map(c => c.id === contract.id ? { ...contract, status: 'Ativo' } : c))
     try {
       const updated = await api.updateContract(contract.id, { ...contract, status: 'Ativo' })
       setContracts(prev => prev.map(c => c.id === updated.id ? updated : c))
-    } catch {
-      setContracts(prev => prev.map(c => c.id === contract.id ? { ...contract, status: 'Ativo' } : c))
+      toast('Contrato ativado com sucesso.', 'success')
+    } catch (err) {
+      if (semBackend(err)) {
+        aplicar()
+        toast('Contrato ativado com sucesso.', 'success')
+      } else {
+        toast('Não foi possível ativar o contrato. Tente novamente.', 'error')
+      }
     }
-    setEditingContract(null)
+    setEditingContract(null); setSelectedContract(null)
   }
 
   async function handleDeleteSolution() {
     if (!solutionDeleteTarget) return
     try {
       await api.deleteSolution(solutionDeleteTarget.id)
-      setSolutions(prev => prev.filter(s => s.id !== solutionDeleteTarget.id))
-      toast('Solução excluída com sucesso.', 'success')
-    } catch {
-      toast('Não foi possível excluir a solução. Tente novamente.', 'error')
+      setSolutions(prev => prev.filter(s => s.id !== solutionDeleteTarget!.id))
+      toast('Solução excluída.', 'success')
+    } catch (err) {
+      if (semBackend(err)) {
+        setSolutions(prev => prev.filter(s => s.id !== solutionDeleteTarget!.id))
+        toast('Solução excluída.', 'success')
+      } else {
+        toast(err instanceof Error ? err.message : 'Não foi possível excluir a solução. Tente novamente.', 'error')
+      }
     }
     setSolutionDeleteTarget(null)
     setEditingSolution(null)
+    setSelectedSolution(null)
   }
 
   // Inativa a solução. Contratos vinculados NÃO são tocados aqui — a inativação só é
@@ -563,22 +688,30 @@ export function OrganizacaoDetailPage() {
 
   function requestInactivateSolution(solution: Solution) {
     setEditingSolution(null)
-    if (solutionActiveContracts(solution).length > 0) {
-      setSolutionInativarBlockedTarget(solution)
-    } else {
+    setSelectedSolution(null)
+    if (vInativarSolucao(solution).permitido) {
       setSolutionInativarTarget(solution)
       setSolutionInativarModal(true)
+    } else {
+      setSolutionInativarBlockedTarget(solution)
     }
   }
 
   async function handleActivateSolution(solution: Solution) {
+    const aplicar = () => setSolutions(prev => prev.map(s => s.id === solution.id ? { ...solution, status: 'Ativo' } : s))
     try {
       const updated = await api.updateSolution(solution.id, { ...solution, status: 'Ativo' })
       setSolutions(prev => prev.map(s => s.id === updated.id ? updated : s))
-    } catch {
-      setSolutions(prev => prev.map(s => s.id === solution.id ? { ...solution, status: 'Ativo' } : s))
+      toast('Solução ativada com sucesso.', 'success')
+    } catch (err) {
+      if (semBackend(err)) {
+        aplicar()
+        toast('Solução ativada com sucesso.', 'success')
+      } else {
+        toast('Não foi possível ativar a solução. Tente novamente.', 'error')
+      }
     }
-    setEditingSolution(null)
+    setEditingSolution(null); setSelectedSolution(null)
   }
 
   const tabs: { key: Tab; label: string }[] = [
@@ -1199,7 +1332,7 @@ export function OrganizacaoDetailPage() {
         </div>
       </div>
 
-      {/* Delete modals */}
+      {/* Modais de ciclo de vida */}
       <ConfirmDeleteModal
         open={orgDeleteModal === 'inativar'}
         onClose={() => setOrgDeleteModal(null)}
@@ -1214,29 +1347,9 @@ export function OrganizacaoDetailPage() {
         name={org?.name ?? ''}
         onConfirm={handleExcluirOrg}
       />
-      <ConfirmDeleteModal
-        open={orgExcluirBlocked}
-        onClose={() => setOrgExcluirBlocked(false)}
-        variant="blocked"
-        name={org?.name ?? ''}
-        blockedTitle="Não é possível excluir esta organização"
-        blockedDescription="Uma organização só pode ser excluída permanentemente quando todas as contas vinculadas já tiverem sido excluídas (quarentena concluída) e todos os contratos estiverem inativos. Essa ação é irreversível, por isso as dependências precisam estar totalmente resolvidas antes."
-        actionLabel="excluir"
-        blocked={{
-          accounts: orgAccountsBlockingExclusao().map(a => a.name),
-          contracts: orgContractsBlockingExclusao().map(c => c.contratante),
-        }}
-      />
-      <ConfirmDeleteModal
-        open={orgInativarBlocked}
-        onClose={() => setOrgInativarBlocked(false)}
-        variant="blocked"
-        name={org?.name ?? ''}
-        blockedTitle="Não é possível inativar esta organização"
-        blockedDescription="Uma organização só pode ser inativada quando todas as contas vinculadas a ela já estiverem inativas. Inative cada conta abaixo (ou aguarde a inativação delas) e tente novamente."
-        actionLabel="inativar"
-        blocked={{ accounts: orgActiveAccounts().map(a => a.name) }}
-      />
+      <ConfirmDeleteModal open={orgExcluirBlocked} onClose={() => setOrgExcluirBlocked(false)} variant="blocked" name={org?.name ?? ''} {...propsBloqueio('organizacao', vExcluirOrg)} />
+      <ConfirmDeleteModal open={orgInativarBlocked} onClose={() => setOrgInativarBlocked(false)} variant="blocked" name={org?.name ?? ''} {...propsBloqueio('organizacao', vInativarOrg)} />
+
       <ConfirmDeleteModal
         open={accountInativarModal}
         onClose={() => { setAccountInativarModal(false); setAccountInativarTarget(null) }}
@@ -1249,15 +1362,12 @@ export function OrganizacaoDetailPage() {
         onClose={() => setAccountInativarBlockedTarget(null)}
         variant="blocked"
         name={accountInativarBlockedTarget?.name ?? ''}
-        blockedTitle="Não é possível inativar esta conta"
-        blockedDescription="Uma conta só pode ser inativada quando não houver mais nenhum contrato ativo vinculado a ela. Inative cada contrato abaixo primeiro e tente novamente."
-        actionLabel="inativar"
-        blocked={{ contracts: accountInativarBlockedTarget ? accountActiveContracts(accountInativarBlockedTarget).map(c => c.contratante) : [] }}
+        {...propsBloqueio('conta', accountInativarBlockedTarget ? vInativarConta(accountInativarBlockedTarget) : null)}
       />
       <ConfirmDeleteModal
         open={accountExcluirModal}
         onClose={() => { setAccountExcluirModal(false); setAccountExcluirTarget(null) }}
-        variant="account"
+        variant="excluir-conta"
         name={accountExcluirTarget?.name ?? ''}
         onConfirm={() => accountExcluirTarget && handleDeleteAccount(accountExcluirTarget)}
       />
@@ -1266,10 +1376,7 @@ export function OrganizacaoDetailPage() {
         onClose={() => setAccountExcluirBlockedTarget(null)}
         variant="blocked"
         name={accountExcluirBlockedTarget?.name ?? ''}
-        blockedTitle="Não é possível excluir esta conta"
-        blockedDescription="Uma conta só pode ser excluída (colocada em quarentena) quando não houver mais nenhum contrato ativo vinculado a ela. Inative cada contrato abaixo primeiro e tente novamente."
-        actionLabel="excluir"
-        blocked={{ contracts: accountExcluirBlockedTarget ? accountActiveContracts(accountExcluirBlockedTarget).map(c => c.contratante) : [] }}
+        {...propsBloqueio('conta', accountExcluirBlockedTarget ? vExcluirConta(accountExcluirBlockedTarget) : null)}
       />
 
       <ConfirmDeleteModal
@@ -1287,6 +1394,13 @@ export function OrganizacaoDetailPage() {
         name={solutionDeleteTarget?.name ?? ''}
         onConfirm={handleDeleteSolution}
       />
+      <ConfirmDeleteModal
+        open={!!solutionDeleteBlockedTarget}
+        onClose={() => setSolutionDeleteBlockedTarget(null)}
+        variant="blocked"
+        name={solutionDeleteBlockedTarget?.name ?? ''}
+        {...propsBloqueio('solucao', solutionDeleteBlockedTarget ? vExcluirSolucao(solutionDeleteBlockedTarget) : null)}
+      />
 
       <ConfirmDeleteModal
         open={solutionInativarModal}
@@ -1300,10 +1414,7 @@ export function OrganizacaoDetailPage() {
         onClose={() => setSolutionInativarBlockedTarget(null)}
         variant="blocked"
         name={solutionInativarBlockedTarget?.name ?? ''}
-        blockedTitle="Não é possível inativar esta solução"
-        blockedDescription="Uma solução só pode ser inativada quando não houver mais nenhum contrato ativo vinculado a ela. Inative cada contrato abaixo primeiro e tente novamente."
-        actionLabel="inativar"
-        blocked={{ contracts: solutionInativarBlockedTarget ? solutionActiveContracts(solutionInativarBlockedTarget).map(c => c.contratante) : [] }}
+        {...propsBloqueio('solucao', solutionInativarBlockedTarget ? vInativarSolucao(solutionInativarBlockedTarget) : null)}
       />
 
       {/* Create sheets */}
@@ -1321,21 +1432,9 @@ export function OrganizacaoDetailPage() {
         onClose={() => setSheetEditOrg(false)}
         org={org}
         onSave={updated => handleEditOrg(updated)}
-        canDelete={orgCanDelete()}
-        onDelete={() => {
-          setSheetEditOrg(false)
-          if (orgAccountsBlockingExclusao().length > 0 || orgContractsBlockingExclusao().length > 0) {
-            setOrgExcluirBlocked(true)
-          } else {
-            setOrgExcluirModal(true)
-          }
-        }}
-        onInativar={() => {
-          setSheetEditOrg(false)
-          if (orgActiveAccounts().length > 0) setOrgInativarBlocked(true)
-          else setOrgDeleteModal('inativar')
-        }}
-        onActivate={handleActivateOrg}
+        onInativar={requestInativarOrg}
+        onAtivar={handleActivateOrg}
+        onExcluir={isPlatformAdmin ? requestExcluirOrg : undefined}
       />
 
       {/* Detail sheets */}
@@ -1355,26 +1454,9 @@ export function OrganizacaoDetailPage() {
           org={org}
           onSave={handleSaveAccount}
           onUpdateContacts={handleUpdateContacts}
-          canDelete={accountCanDelete(editingAccount)}
-          onDelete={() => {
-            setEditingAccount(null)
-            if (accountActiveContracts(editingAccount).length > 0) {
-              setAccountExcluirBlockedTarget(editingAccount)
-            } else {
-              setAccountExcluirTarget(editingAccount)
-              setAccountExcluirModal(true)
-            }
-          }}
-          onInativar={() => {
-            setEditingAccount(null)
-            if (accountActiveContracts(editingAccount).length > 0) {
-              setAccountInativarBlockedTarget(editingAccount)
-            } else {
-              setAccountInativarTarget(editingAccount)
-              setAccountInativarModal(true)
-            }
-          }}
-          onActivate={() => handleActivateAccount(editingAccount)}
+          onInativar={() => requestInativarConta(editingAccount)}
+          onAtivar={() => handleActivateAccount(editingAccount)}
+          onExcluir={isPlatformAdmin ? () => requestExcluirConta(editingAccount) : undefined}
         />
       )}
       <SolutionDetailSheet
@@ -1391,15 +1473,11 @@ export function OrganizacaoDetailPage() {
           onClose={() => setEditingSolution(null)}
           solution={editingSolution}
           onSave={handleSaveSolution}
-          onDelete={() => {
-            setSolutionDeleteTarget(editingSolution)
-            setEditingSolution(null)
-          }}
-          onInactivate={() => requestInactivateSolution(editingSolution)}
-          onActivate={() => handleActivateSolution(editingSolution)}
+          onInativar={() => requestInactivateSolution(editingSolution)}
+          onAtivar={() => handleActivateSolution(editingSolution)}
+          onExcluir={isPlatformAdmin ? () => requestExcluirSolucao(editingSolution) : undefined}
           tiposLicenca={tiposLicenca}
           componentes={componentes}
-          contracts={contracts}
         />
       )}
       <ContractDetailSheet
@@ -1423,12 +1501,8 @@ export function OrganizacaoDetailPage() {
           accounts={accounts}
           contracts={contracts}
           onSave={handleSaveContract}
-          onInativar={() => {
-            setContractInativarTarget(editingContract)
-            setContractInativarModal(true)
-            setEditingContract(null)
-          }}
-          onActivate={() => handleActivateContract(editingContract)}
+          onInativar={() => { setContractInativarTarget(editingContract); setContractInativarModal(true); setEditingContract(null) }}
+          onAtivar={() => handleActivateContract(editingContract)}
         />
       )}
       <CriarUsuarioSheet

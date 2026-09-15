@@ -7,8 +7,12 @@ import { NewOrganizationSheet } from '@/components/NewOrganizationSheet'
 import { ConfirmDeleteModal } from '@/components/ConfirmDeleteModal'
 import { api } from '@/api/client'
 import { useIsPlatformAdmin, useIsOrgAdmin, useIsAccountAdmin, useIsPasArchitect, useAdminOrgId } from '@/authz/hooks'
-import { organizations as mockOrgs } from '@/data/mock'
-import type { Organization } from '@/types'
+import { organizations as mockOrgs, accounts as mockAccounts } from '@/data/mock'
+import { podeInativarOrganizacao } from '@/lib/regrasCicloVida'
+import type { Account, Organization } from '@/types'
+
+/** Contexto mínimo p/ a regra de inativação de org (só precisa das contas). */
+const ctxOrg = (contas: Account[]) => ({ contas, solucoes: [], contratos: [] })
 
 export function OrganizacoesPage() {
   const navigate = useNavigate()
@@ -18,6 +22,7 @@ export function OrganizacoesPage() {
   const isAccountAdmin = useIsAccountAdmin()
   const adminOrgId = useAdminOrgId()
   const [orgs, setOrgs] = useState<Organization[]>([])
+  const [accounts, setAccounts] = useState<Account[]>([])
   const [loading, setLoading] = useState(true)
   const [error] = useState<string | null>(null)
   const [showInativas, setShowInativas] = useState(false)
@@ -25,6 +30,7 @@ export function OrganizacoesPage() {
   const [sheetOpen, setSheetOpen] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<Organization | null>(null)
   const [deleteModal, setDeleteModal] = useState<'inativar' | null>(null)
+  const [inativarBlockedTarget, setInativarBlockedTarget] = useState<Organization | null>(null)
 
   // Account Admin não tem acesso à página de Organizações
   // (só gerencia sua própria conta — usa a aba Acessos)
@@ -38,6 +44,11 @@ export function OrganizacoesPage() {
         setOrgs(mockOrgs)
         setLoading(false)
       })
+    // Contas — necessárias para validar a inativação da organização (todas as
+    // contas precisam estar inativas). Ver src/lib/regrasCicloVida.ts.
+    api.getAccounts()
+      .then(setAccounts)
+      .catch(() => setAccounts(mockAccounts))
   }, [])
 
   if (isAccountAdminOnly) {
@@ -246,7 +257,13 @@ export function OrganizacoesPage() {
                       </button>
                     ) : (
                       <button
-                        onClick={() => { setDeleteTarget(org); setDeleteModal('inativar') }}
+                        onClick={() => {
+                          if (podeInativarOrganizacao(org, ctxOrg(accounts)).permitido) {
+                            setDeleteTarget(org); setDeleteModal('inativar')
+                          } else {
+                            setInativarBlockedTarget(org)
+                          }
+                        }}
                         className="p-1.5 rounded hover:bg-amber-50 text-[#9ca3af] hover:text-amber-600 transition-colors opacity-0 group-hover/row:opacity-100"
                         title="Inativar organização"
                       >
@@ -268,6 +285,21 @@ export function OrganizacoesPage() {
         variant="inativar-org"
         name={deleteTarget?.name ?? ''}
         onConfirm={() => deleteTarget && handleDeleteOrg(deleteTarget)}
+      />
+      <ConfirmDeleteModal
+        open={!!inativarBlockedTarget}
+        onClose={() => setInativarBlockedTarget(null)}
+        variant="blocked"
+        name={inativarBlockedTarget?.name ?? ''}
+        blockedTitle="Não é possível inativar esta organização"
+        blockedDescription="Não é possível inativar esta organização. Existem contas ativas vinculadas. Inative primeiro as contas:"
+        actionLabel="inativar"
+        blocked={inativarBlockedTarget ? podeInativarOrganizacao(inativarBlockedTarget, ctxOrg(accounts)).impedimentos : []}
+        onNavegar={() => {
+          const id = inativarBlockedTarget?.id
+          setInativarBlockedTarget(null)
+          if (id) navigate(`/organizacoes/${id}`)
+        }}
       />
       <NewOrganizationSheet
         open={sheetOpen}

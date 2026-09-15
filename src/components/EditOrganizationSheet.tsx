@@ -14,10 +14,13 @@ interface Props {
   onClose: () => void
   org: Organization
   onSave: (org: Organization) => void
-  onDelete?: () => void      // exclusão permanente (quando canDelete=true)
-  onInativar?: () => void    // inativação reversível (quando canDelete=false)
-  onActivate?: () => void
-  canDelete?: boolean        // true = sem soluções/contratos → mostrar Excluir
+  // Ciclo de vida no rodapé do Editar (definição de 03/09, ajustada em conversa
+  // posterior — as ações NÃO ficam no detail sheet). Exclusão física só aparece
+  // para entidade ATIVA (Regra 5) e só quando o pai passa `onExcluir`
+  // (platform_admin — Regra 6).
+  onInativar?: () => void
+  onAtivar?: () => void
+  onExcluir?: () => void
 }
 
 /* ── helpers ─────────────────────────────────────────────── */
@@ -135,7 +138,7 @@ function buildForm(org: Organization) {
 
 /* ── main ─────────────────────────────────────────────────── */
 
-export function EditOrganizationSheet({ open, onClose, org, onSave, onDelete, onInativar, onActivate, canDelete }: Props) {
+export function EditOrganizationSheet({ open, onClose, org, onSave, onInativar, onAtivar, onExcluir }: Props) {
   const { arquitetoOptions } = useUsers()
   const [form, setForm] = useState(() => buildForm(org))
   const [contacts, setContacts] = useState<Contact[]>(org.contacts ?? [])
@@ -218,25 +221,24 @@ export function EditOrganizationSheet({ open, onClose, org, onSave, onDelete, on
         width="w-[640px]"
         footer={
           <>
-            {isInactive ? (
-              onActivate && (
-                <Button variant="ghost" onClick={onActivate} className="mr-auto text-green-700 hover:bg-green-50">
-                  Ativar organização
-                </Button>
-              )
-            ) : canDelete ? (
-              onDelete && (
-                <Button variant="ghost" onClick={onDelete} className="mr-auto text-red-600 hover:bg-red-50">
-                  Excluir organização
-                </Button>
-              )
-            ) : (
-              onInativar && (
-                <Button variant="ghost" onClick={onInativar} className="mr-auto text-amber-600 hover:bg-amber-50">
-                  Inativar organização
-                </Button>
-              )
-            )}
+            {isInactive
+              ? onAtivar && (
+                  <Button variant="ghost" onClick={onAtivar} className="mr-auto text-green-700 hover:bg-green-50">
+                    Ativar organização
+                  </Button>
+                )
+              : <div className="mr-auto flex items-center gap-1">
+                  {onInativar && (
+                    <Button variant="ghost" onClick={onInativar} className="text-amber-600 hover:bg-amber-50">
+                      Inativar organização
+                    </Button>
+                  )}
+                  {onExcluir && (
+                    <Button variant="ghost" onClick={onExcluir} className="text-red-600 hover:bg-red-50">
+                      Excluir organização
+                    </Button>
+                  )}
+                </div>}
             <Button variant="outline" onClick={handleClose}>Cancelar</Button>
             {!isInactive && <Button onClick={handleSave}>Salvar</Button>}
           </>

@@ -1,38 +1,47 @@
-// Modal de confirmação de exclusão — variantes:
-// - 'org': exige digitação do nome, lista impactos
-// - 'account': apenas confirmação por botão
-// - 'blocked': informativo, lista dependências que bloqueiam
-// - 'inativar-org': inativação reversível de org
-// - 'inativar-solucao': inativação de solução (avisa sobre contratos)
-// - 'inativar-contrato': inativação simples de contrato
+// Modal de confirmação de exclusão / inativação — variantes:
+// - 'excluir-conta': exclusão física de conta (hard delete), exige digitação do nome
+// - 'solution': exclusão permanente de solução, exige digitação do nome
+// - 'excluir-org': exclusão permanente de organização, exige digitação do nome
+// - 'blocked': informativo, lista os registros impeditivos agrupados por tipo;
+//              sem botão de confirmação (double-check só nas ações permitidas)
+// - 'inativar-org': inativação reversível de org — exige digitação do nome
+// - 'inativar-conta' / 'inativar-solucao' / 'inativar-contrato': inativação simples
 // - 'excluir-componente': exclusão permanente sem vínculos
 // - 'inativar-componente': soft delete por vínculo com soluções
 // - 'reprovisionar': reexecuta o provisionamento de um tenant (infra destrutiva)
+//
+// Regra de ciclo de vida (PAS-2507): pré-requisito de baixo para cima, nunca
+// cascata. Nenhuma cópia deste arquivo pode dizer que dependentes serão
+// "automaticamente inativados/excluídos" — esse comportamento não existe mais.
 
 import { useState } from 'react'
 import { Modal } from './ui/Modal'
 import { Button } from './ui/Button'
-import { AlertTriangle, CircleAlert, RotateCcw } from 'lucide-react'
-
-interface BlockedInfo {
-  accounts?: string[]    // nomes das contas ativas que bloqueiam (ex: inativar org)
-  contracts?: string[]   // nomes/identificadores dos contratos ativos que bloqueiam (ex: inativar solução)
-  solutions?: string[]   // nomes das soluções ativas que bloqueiam (ex: inativar conta)
-}
+import { AlertTriangle, CircleAlert, ChevronRight } from 'lucide-react'
+import type { Impedimento, TipoImpedimento } from '@/lib/regrasCicloVida'
 
 interface Props {
   open: boolean
   onClose: () => void
-  variant: 'org' | 'account' | 'contract' | 'solution' | 'blocked' | 'inativar-org' | 'inativar-conta' | 'excluir-conta' | 'excluir-org' | 'inativar-solucao' | 'inativar-contrato' | 'excluir-componente' | 'inativar-componente' | 'reprovisionar'
+  variant: 'excluir-conta' | 'solution' | 'blocked' | 'inativar-org' | 'inativar-conta' | 'excluir-org' | 'inativar-solucao' | 'inativar-contrato' | 'excluir-componente' | 'inativar-componente' | 'reprovisionar'
   name: string            // nome da org, conta, contrato ou solução
   onConfirm?: () => void  // não usado em 'blocked'
-  blocked?: BlockedInfo   // usado em 'blocked'
-  blockedTitle?: string   // título customizável para o variant 'blocked'
-  blockedDescription?: string  // corpo de texto explicando a regra específica (ex: por que está bloqueado)
-  actionLabel?: string    // verbo usado no texto do variant 'blocked' (ex: 'excluir', 'inativar') — padrão 'excluir'
+  blocked?: Impedimento[]      // usado em 'blocked' — registros que impedem a ação
+  blockedTitle?: string        // título do variant 'blocked'
+  blockedDescription?: string  // corpo de texto explicando por que a ação está bloqueada
+  actionLabel?: string         // verbo do variant 'blocked' (ex: 'excluir', 'inativar') — padrão 'excluir'
+  onNavegar?: (imp: Impedimento) => void  // 'blocked' — abre o registro impeditivo
 }
 
-export function ConfirmDeleteModal({ open, onClose, variant, name, onConfirm, blocked, blockedTitle, blockedDescription, actionLabel = 'excluir' }: Props) {
+// Rótulos de grupo por tipo, ramificados no total (sem "(s)" — ver CLAUDE.md).
+const GRUPO_LABEL: Record<TipoImpedimento, (n: number) => string> = {
+  conta:    n => (n === 1 ? '1 conta vinculada'    : `${n} contas vinculadas`),
+  contrato: n => (n === 1 ? '1 contrato vinculado' : `${n} contratos vinculados`),
+  solucao:  n => (n === 1 ? '1 solução vinculada'  : `${n} soluções vinculadas`),
+}
+const GRUPO_ORDEM: TipoImpedimento[] = ['conta', 'solucao', 'contrato']
+
+export function ConfirmDeleteModal({ open, onClose, variant, name, onConfirm, blocked, blockedTitle, blockedDescription, actionLabel = 'excluir', onNavegar }: Props) {
   const [typed, setTyped] = useState('')
 
   function handleClose() {
@@ -46,7 +55,14 @@ export function ConfirmDeleteModal({ open, onClose, variant, name, onConfirm, bl
   }
 
   // --- BLOCKED ---
+  // Ação barrada por pré-requisito. Explica a regra, lista os registros
+  // impeditivos agrupados por tipo e navega para cada um. Sem confirmação.
   if (variant === 'blocked') {
+    const itens = blocked ?? []
+    const grupos = GRUPO_ORDEM
+      .map(tipo => ({ tipo, itens: itens.filter(i => i.tipo === tipo) }))
+      .filter(g => g.itens.length > 0)
+
     return (
       <Modal
         open={open}
@@ -61,60 +77,47 @@ export function ConfirmDeleteModal({ open, onClose, variant, name, onConfirm, bl
           {blockedDescription && (
             <p className="text-sm text-[#6b7280] leading-5">{blockedDescription}</p>
           )}
-          <div className="flex items-start gap-3 p-3 bg-amber-50 border border-amber-200 rounded-lg">
-            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-            <p className="text-sm text-amber-800">
-              Resolva as dependências abaixo antes de {actionLabel}.
-            </p>
-          </div>
-
-          {(blocked?.accounts?.length ?? 0) > 0 && (
-            <div className="flex flex-col gap-1.5">
-              <p className="text-sm font-medium text-[#030712]">
-                {blocked!.accounts!.length} conta{blocked!.accounts!.length !== 1 ? 's' : ''} ativa{blocked!.accounts!.length !== 1 ? 's' : ''} vinculada{blocked!.accounts!.length !== 1 ? 's' : ''}
+          {onNavegar && itens.length > 0 && (
+            <div className="flex items-start gap-3 p-3 bg-amber-50 border border-amber-200 rounded-lg">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <p className="text-sm text-amber-800">
+                Resolva as dependências abaixo antes de {actionLabel}.
               </p>
-              <ul className="flex flex-col gap-1 pl-1">
-                {blocked!.accounts!.map((name, i) => (
-                  <li key={i} className="flex items-center gap-2 text-sm text-[#6b7280]">
-                    <span className="w-1.5 h-1.5 rounded-full bg-red-500 shrink-0" />
-                    <span>{name}</span>
-                  </li>
-                ))}
-              </ul>
             </div>
           )}
 
-          {(blocked?.solutions?.length ?? 0) > 0 && (
-            <div className="flex flex-col gap-1.5">
-              <p className="text-sm font-medium text-[#030712]">
-                {blocked!.solutions!.length} solução{blocked!.solutions!.length !== 1 ? 'ões' : ''} ativa{blocked!.solutions!.length !== 1 ? 's' : ''} vinculada{blocked!.solutions!.length !== 1 ? 's' : ''}
-              </p>
-              <ul className="flex flex-col gap-1 pl-1">
-                {blocked!.solutions!.map((name, i) => (
-                  <li key={i} className="flex items-center gap-2 text-sm text-[#6b7280]">
-                    <span className="w-1.5 h-1.5 rounded-full bg-red-500 shrink-0" />
-                    <span>{name}</span>
-                  </li>
-                ))}
+          {grupos.map(({ tipo, itens }) => (
+            <div key={tipo} className="flex flex-col gap-1.5">
+              <p className="text-sm font-medium text-[#030712]">{GRUPO_LABEL[tipo](itens.length)}</p>
+              <ul className="flex flex-col gap-1">
+                {itens.map(imp => {
+                  const linha = (
+                    <>
+                      <span className="w-1.5 h-1.5 rounded-full bg-red-500 shrink-0" />
+                      <span className="flex-1 min-w-0 truncate">{imp.nome}</span>
+                      {imp.detalhe && <span className="text-xs text-[#9ca3af] shrink-0">{imp.detalhe}</span>}
+                    </>
+                  )
+                  return onNavegar ? (
+                    <li key={`${imp.tipo}-${imp.id}`}>
+                      <button
+                        type="button"
+                        onClick={() => { handleClose(); onNavegar(imp) }}
+                        className="w-full flex items-center gap-2 text-left text-sm text-[#6b7280] rounded-md px-2 py-1.5 -mx-2 hover:bg-gray-50 hover:text-[#030712] transition-colors"
+                      >
+                        {linha}
+                        <ChevronRight className="w-4 h-4 text-[#9ca3af] shrink-0" />
+                      </button>
+                    </li>
+                  ) : (
+                    <li key={`${imp.tipo}-${imp.id}`} className="flex items-center gap-2 text-sm text-[#6b7280] px-0 py-1.5">
+                      {linha}
+                    </li>
+                  )
+                })}
               </ul>
             </div>
-          )}
-
-          {(blocked?.contracts?.length ?? 0) > 0 && (
-            <div className="flex flex-col gap-1.5">
-              <p className="text-sm font-medium text-[#030712]">
-                {blocked!.contracts!.length} contrato{blocked!.contracts!.length !== 1 ? 's' : ''} ativo{blocked!.contracts!.length !== 1 ? 's' : ''} vigente{blocked!.contracts!.length !== 1 ? 's' : ''}
-              </p>
-              <ul className="flex flex-col gap-1 pl-1">
-                {blocked!.contracts!.map((name, i) => (
-                  <li key={i} className="flex items-center gap-2 text-sm text-[#6b7280]">
-                    <span className="w-1.5 h-1.5 rounded-full bg-red-500 shrink-0" />
-                    <span>{name}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
+          ))}
         </div>
       </Modal>
     )
@@ -148,12 +151,12 @@ export function ConfirmDeleteModal({ open, onClose, variant, name, onConfirm, bl
           <div className="flex items-start gap-3 p-3 bg-red-50 border border-red-200 rounded-lg">
             <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
             <p className="text-xs text-red-800">
-              Esta ação é <strong>irreversível</strong>. A solução e todos os seus planos serão removidos permanentemente.
+              Esta ação é <strong>permanente</strong>. A solução e todos os seus planos serão removidos permanentemente.
             </p>
           </div>
           <div className="flex flex-col gap-1.5">
             <label className="text-sm font-medium text-[#030712]">
-              Digite <strong>"{name}"</strong> para confirmar:
+              Esta ação é permanente. Digite <strong>"{name}"</strong> para confirmar a exclusão:
             </label>
             <input
               type="text"
@@ -168,63 +171,9 @@ export function ConfirmDeleteModal({ open, onClose, variant, name, onConfirm, bl
     )
   }
 
-  // --- CONTRACT ---
-  if (variant === 'contract') {
+  // --- EXCLUIR-CONTA (hard delete — reunião 03/09: sem quarentena) ---
+  if (variant === 'excluir-conta') {
     const canConfirm = typed === name
-    return (
-      <Modal
-        open={open}
-        onClose={handleClose}
-        title="Excluir contrato"
-        maxWidth="max-w-[480px]"
-        footer={
-          <>
-            <Button variant="secondary" onClick={handleClose}>Cancelar</Button>
-            <Button
-              variant="destructive"
-              onClick={handleConfirm}
-              disabled={!canConfirm}
-              className={!canConfirm ? 'opacity-50 cursor-not-allowed' : ''}
-            >
-              Excluir
-            </Button>
-          </>
-        }
-      >
-        <div className="flex flex-col gap-4 text-sm text-[#030712]">
-          <p>Tem certeza que deseja excluir o contrato de <strong>"{name}"</strong>?</p>
-          <div className="flex items-start gap-3 p-3 bg-red-50 border border-red-200 rounded-lg">
-            <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-            <p className="text-xs text-red-800">
-              Esta ação é <strong>irreversível</strong>. O contrato e todos os seus objetos serão removidos permanentemente.
-            </p>
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <label className="text-sm font-medium text-[#030712]">
-              Digite <strong>"{name}"</strong> para confirmar:
-            </label>
-            <input
-              type="text"
-              value={typed}
-              onChange={e => setTyped(e.target.value)}
-              placeholder={name}
-              className="w-full rounded-md border border-[#e5e7eb] px-3 py-2 text-sm text-[#030712] placeholder:text-[#9ca3af] shadow-[0_1px_2px_0_rgba(0,0,0,0.05)] focus:outline-none focus:ring-2 focus:ring-red-500"
-            />
-          </div>
-        </div>
-      </Modal>
-    )
-  }
-
-  // --- ACCOUNT ---
-  if (variant === 'account') {
-    const exclusaoPermanente = new Date()
-    exclusaoPermanente.setDate(exclusaoPermanente.getDate() + 30)
-    const exclusaoFormatada = exclusaoPermanente.toLocaleDateString('pt-BR', {
-      day: '2-digit', month: 'long', year: 'numeric',
-    })
-    const canConfirm = typed === name
-
     return (
       <Modal
         open={open}
@@ -246,20 +195,17 @@ export function ConfirmDeleteModal({ open, onClose, variant, name, onConfirm, bl
         }
       >
         <div className="flex flex-col gap-4 text-sm text-[#030712]">
-          <p>A conta <strong>"{name}"</strong> entrará em um período de <strong>quarentena de 30 dias</strong> antes de ser excluída permanentemente.</p>
-          <div className="flex items-start gap-4 bg-blue-50 border border-blue-300 rounded-md p-4">
-            <CircleAlert className="w-5 h-5 text-blue-700 shrink-0 mt-0.5" />
-            <p className="text-sm font-medium text-blue-700 leading-5">
-              Durante os 30 dias de quarentena, você poderá cancelar a exclusão ativando
-              <strong> "Exibir contas deletadas"</strong> e clicando em{' '}
-              <RotateCcw className="inline w-3 h-3 mb-0.5" /> <strong>Cancelar exclusão</strong>.
-              <br />
-              <span className="font-semibold">Exclusão permanente prevista para: {exclusaoFormatada}</span>
+          <p>Tem certeza que deseja excluir a conta <strong>"{name}"</strong>?</p>
+          <div className="flex items-start gap-3 p-3 bg-red-50 border border-red-200 rounded-lg">
+            <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+            <p className="text-xs text-red-800">
+              Esta ação é <strong>permanente</strong>. A conta e seus dados serão
+              removidos do sistema. Os usuários vinculados permanecem na base, sem o vínculo.
             </p>
           </div>
           <div className="flex flex-col gap-1.5">
             <label className="text-sm font-medium text-[#030712]">
-              Digite <strong>"{name}"</strong> para confirmar:
+              Esta ação é permanente. Digite <strong>"{name}"</strong> para confirmar a exclusão:
             </label>
             <input
               type="text"
@@ -310,7 +256,7 @@ export function ConfirmDeleteModal({ open, onClose, variant, name, onConfirm, bl
 
           <div className="flex flex-col gap-1.5">
             <label className="text-sm font-medium text-[#030712]">
-              Digite <strong>"{name}"</strong> para confirmar:
+              Digite o nome da organização para confirmar a inativação:
             </label>
             <input
               type="text"
@@ -319,34 +265,6 @@ export function ConfirmDeleteModal({ open, onClose, variant, name, onConfirm, bl
               placeholder={name}
               className="w-full rounded-md border border-[#e5e7eb] px-3 py-2 text-sm text-[#030712] placeholder:text-[#9ca3af] shadow-[0_1px_2px_0_rgba(0,0,0,0.05)] focus:outline-none focus:ring-2 focus:ring-amber-500"
             />
-          </div>
-        </div>
-      </Modal>
-    )
-  }
-
-  // --- EXCLUIR-CONTA ---
-  if (variant === 'excluir-conta') {
-    return (
-      <Modal
-        open={open}
-        onClose={handleClose}
-        title="Excluir conta"
-        maxWidth="max-w-[480px]"
-        footer={
-          <>
-            <Button variant="secondary" onClick={handleClose}>Cancelar</Button>
-            <Button variant="destructive" onClick={handleConfirm}>Excluir</Button>
-          </>
-        }
-      >
-        <div className="flex flex-col gap-4 text-sm text-[#030712]">
-          <p>Tem certeza que deseja excluir a conta <strong>"{name}"</strong>?</p>
-          <div className="flex items-start gap-3 p-3 bg-red-50 border border-red-200 rounded-lg">
-            <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-            <p className="text-xs text-red-800">
-              Esta ação é <strong>irreversível</strong>. A conta e todos os seus dados serão removidos permanentemente.
-            </p>
           </div>
         </div>
       </Modal>
@@ -453,14 +371,14 @@ export function ConfirmDeleteModal({ open, onClose, variant, name, onConfirm, bl
           <div className="flex items-start gap-3 p-3 bg-red-50 border border-red-200 rounded-lg">
             <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
             <p className="text-xs text-red-800">
-              Esta ação é <strong>irreversível</strong>. A organização e todos os seus dados (contas já
-              excluídas, contratos e soluções) serão removidos permanentemente do sistema.
+              Esta ação é <strong>permanente</strong>. A organização e seus dados serão
+              removidos permanentemente do sistema.
             </p>
           </div>
 
           <div className="flex flex-col gap-1.5">
             <label className="text-sm font-medium text-[#030712]">
-              Digite <strong>"{name}"</strong> para confirmar:
+              Esta ação é permanente. Digite <strong>"{name}"</strong> para confirmar a exclusão:
             </label>
             <input
               type="text"
@@ -640,71 +558,5 @@ export function ConfirmDeleteModal({ open, onClose, variant, name, onConfirm, bl
     )
   }
 
-  // --- ORG ---
-  const canConfirm = typed === name
-
-  // Data prevista de exclusão permanente (hoje + 30 dias)
-  const exclusaoPermanente = new Date()
-  exclusaoPermanente.setDate(exclusaoPermanente.getDate() + 30)
-  const exclusaoFormatada = exclusaoPermanente.toLocaleDateString('pt-BR', {
-    day: '2-digit', month: 'long', year: 'numeric',
-  })
-
-  return (
-    <Modal
-      open={open}
-      onClose={handleClose}
-      title="Excluir organização"
-      maxWidth="max-w-[480px]"
-      footer={
-        <>
-          <Button variant="secondary" onClick={handleClose}>Cancelar</Button>
-          <Button variant="destructive" onClick={handleConfirm} disabled={!canConfirm}>
-            Excluir
-          </Button>
-        </>
-      }
-    >
-      <div className="flex flex-col gap-4 text-sm text-[#030712]">
-        <p>
-          Esta organização entrará em um período de <strong>quarentena de 30 dias</strong> antes
-          de ser excluída permanentemente. Durante esse período, os seguintes itens
-          ficarão inacessíveis e serão excluídos permanentemente após 30 dias:
-        </p>
-        <div className="bg-red-50 border border-red-300 rounded-md p-4">
-          <ul className="flex flex-col gap-1 text-sm font-medium text-red-700 list-disc list-outside pl-5">
-            <li>Todas as contas vinculadas</li>
-            <li>Todos os contratos</li>
-            <li>Todas as soluções</li>
-            <li>Todos os dados associados</li>
-          </ul>
-        </div>
-
-        {/* Bloco informativo — quarentena */}
-        <div className="flex items-start gap-4 bg-blue-50 border border-blue-300 rounded-md p-4">
-          <CircleAlert className="w-5 h-5 text-blue-700 shrink-0 mt-0.5" />
-          <p className="text-sm font-medium text-blue-700 leading-5">
-            Durante os 30 dias de quarentena, você poderá cancelar a exclusão
-            acessando a opção <strong>"Cancelar exclusão"</strong> no menu de ações
-            da organização.
-            <br />
-            <span className="font-semibold">Exclusão permanente prevista para: {exclusaoFormatada}</span>
-          </p>
-        </div>
-
-        <div className="flex flex-col gap-1.5">
-          <label className="text-sm font-medium text-[#030712]">
-            Digite <strong>"{name}"</strong> para confirmar:
-          </label>
-          <input
-            type="text"
-            value={typed}
-            onChange={e => setTyped(e.target.value)}
-            placeholder={name}
-            className="w-full rounded-md border border-[#e5e7eb] px-3 py-2 text-sm text-[#030712] placeholder:text-[#9ca3af] shadow-[0_1px_2px_0_rgba(0,0,0,0.05)] focus:outline-none focus:ring-2 focus:ring-blue-500"
-          />
-        </div>
-      </div>
-    </Modal>
-  )
+  return null
 }

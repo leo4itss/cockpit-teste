@@ -110,33 +110,25 @@ app.put('/api/organizations/:id', async (c) => {
 app.delete('/api/organizations/:id', async (c) => {
   const id = c.req.param('id')
 
-  // Verificar dependências bloqueantes — exclusão permanente só é permitida quando
-  // todas as contas já passaram pela quarentena (deletedAt preenchido) e todos os
-  // contratos estão inativos.
+  // Exclusão física — reunião 03/09/2026. Espelha src/lib/regrasCicloVida.ts:
+  //  - status !== 'Inativo' (se foi inativada, esteve em uso — Regra 5);
+  //  - nunca teve contrato, de qualquer status (Regra 4.1);
+  //  - zero contas vinculadas, de qualquer status (Regra 4.2 / bottom-up).
+  const [org] = await db.select().from(organizations).where(eq(organizations.id, id))
+  if (!org) return c.json({ error: 'Not found' }, 404)
+  if (org.status === 'Inativo') {
+    return c.json({ error: 'Uma organização inativa não pode ser excluída fisicamente.' }, 422)
+  }
   const [orgAccounts, orgContracts] = await Promise.all([
     db.select().from(accounts).where(eq(accounts.orgId, id)),
     db.select().from(contracts).where(eq(contracts.orgId, id)),
   ])
-  // Conta usa o modelo de quarentena (deletedAt), não `status` — ver CLAUDE.md.
-  const activeAccounts = orgAccounts.filter((a: any) => !a.deletedAt)
-  // Qualquer contrato não inativado bloqueia a exclusão — inclui os estados de
-  // provisionamento ('Provisionando', 'Falha no provisionamento'), que antes
-  // escapavam da trava por não serem literalmente 'Ativo'.
-  const activeContracts = orgContracts.filter((ct: any) => ct.status !== 'Inativo')
-
-  if (activeAccounts.length > 0 || activeContracts.length > 0) {
-    return c.json({
-      error: 'dependencies',
-      activeAccounts: activeAccounts.length,
-      activeContracts: activeContracts.length,
-      accountNames: activeAccounts.map((a: any) => a.name),
-      contractNames: activeContracts.map((ct: any) => ct.contratante),
-    }, 422)
+  if (orgContracts.length > 0) {
+    return c.json({ error: 'ja-teve-contrato' }, 422)
   }
-
-  // Cascata: excluir contas (já inativas/excluídas) e contratos
-  await db.delete(accounts).where(eq(accounts.orgId, id))
-  await db.delete(contracts).where(eq(contracts.orgId, id))
+  if (orgAccounts.length > 0) {
+    return c.json({ error: 'dependencies', accountNames: orgAccounts.map((a: any) => a.name) }, 422)
+  }
   await db.delete(solutions).where(eq(solutions.orgId, id))
   await db.delete(organizations).where(eq(organizations.id, id))
   return c.json({ ok: true })
@@ -257,29 +249,34 @@ app.put('/api/accounts/:id', async (c) => {
 app.delete('/api/accounts/:id', async (c) => {
   const id = c.req.param('id')
 
-  // ── Hierarquia: conta só entra em quarentena se não tiver contratos ativos vinculados ──
+  // Exclusão física de conta — hard delete real (reunião 03/09/2026, sem
+  // quarentena). Espelha src/lib/regrasCicloVida.ts:
+  //  - status !== 'Inativo' (Regra 5);
+  //  - nunca teve contrato, de qualquer status (Regra 4.1);
+  //  - zero soluções vinculadas via account_id (Regra 4.2);
+  //  - usuários NÃO bloqueiam (Regra 7) — o vínculo é apenas removido.
   const [existing] = await db.select().from(accounts).where(eq(accounts.id, id))
   if (!existing) return c.json({ error: 'Not found' }, 404)
-  const activeContracts = await db.select().from(contracts).where(
-    and(
-      eq(contracts.orgId, existing.orgId),
-      eq(contracts.contratante, existing.name),
-      ne(contracts.status, 'Inativo'),
-    )
-  )
-  if (activeContracts.length > 0) {
-    return c.json({
-      error: `Não é possível excluir a conta: existem ${activeContracts.length} contrato(s) ativo(s) vinculado(s). Inative os contratos primeiro.`,
-    }, 422)
+  if (existing.status === 'Inativo') {
+    return c.json({ error: 'Uma conta inativa não pode ser excluída fisicamente.' }, 422)
   }
 
-  // Soft delete: marca deletedAt, não remove fisicamente
-  const [row] = await db
-    .update(accounts)
-    .set({ deletedAt: new Date().toISOString() })
-    .where(eq(accounts.id, id))
-    .returning()
-  if (!row) return c.json({ error: 'Not found' }, 404)
+  const [linkedSolutions, linkedContracts] = await Promise.all([
+    db.select().from(solutions).where(eq(solutions.accountId, id)),
+    db.select().from(contracts).where(
+      and(eq(contracts.orgId, existing.orgId), eq(contracts.contratante, existing.name)),
+    ),
+  ])
+  if (linkedContracts.length > 0) {
+    return c.json({ error: 'ja-teve-contrato', contractNames: linkedContracts.map((ct: any) => ct.contratante) }, 422)
+  }
+  if (linkedSolutions.length > 0) {
+    return c.json({ error: 'dependencies', solutionNames: linkedSolutions.map((s: any) => s.name) }, 422)
+  }
+
+  // Remove o vínculo dos usuários e apaga a conta.
+  await db.delete(userAccountMemberships).where(eq(userAccountMemberships.accountId, id))
+  await db.delete(accounts).where(eq(accounts.id, id))
   return c.json({ ok: true })
 })
 
@@ -459,16 +456,17 @@ app.delete('/api/solutions/:id', async (c) => {
   const [sol] = await db.select().from(solutions).where(eq(solutions.id, id))
   if (!sol) return c.json({ error: 'Not found' }, 404)
 
-  // Verifica se há contratos vinculados pelo nome da solução
+  // Exclusão física — reunião 03/09/2026. Componente NÃO bloqueia (não é filho
+  // da hierarquia). Contrato de qualquer status trava para sempre.
+  if (sol.status === 'Inativo') {
+    return c.json({ error: 'Uma solução inativa não pode ser excluída fisicamente.' }, 422)
+  }
   const allContracts = await db.select().from(contracts)
-  const linked = allContracts.some((ct: any) =>
+  const contratosVinculados = allContracts.filter((ct: any) =>
     (ct.objetos as Array<{ solucao: string }>).some(obj => obj.solucao === sol.name)
   )
-  if (linked) {
-    return c.json({
-      error: 'linked_to_contracts',
-      message: 'Esta solução está vinculada a contratos e não pode ser excluída. Inative-a para desativá-la.',
-    }, 422)
+  if (contratosVinculados.length > 0) {
+    return c.json({ error: 'ja-teve-contrato', contractNames: contratosVinculados.map((ct: any) => ct.contratante) }, 422)
   }
 
   await db.delete(solutions).where(eq(solutions.id, id))
@@ -616,8 +614,9 @@ app.put('/api/contracts/:id', async (c) => {
 })
 
 app.delete('/api/contracts/:id', async (c) => {
-  await db.delete(contracts).where(eq(contracts.id, c.req.param('id')))
-  return c.json({ ok: true })
+  // Contrato é registro jurídico e fiscal — nunca excluível, só inativável
+  // (PUT com status 'Inativo'). Preservado para auditoria.
+  return c.json({ error: 'Contratos não podem ser excluídos. Utilize a inativação.' }, 409)
 })
 
 // ── Users ─────────────────────────────────────────────────────

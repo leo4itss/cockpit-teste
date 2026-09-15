@@ -227,6 +227,58 @@ export const organizations: Organization[] = [
     createdAt: '01/01/2026',
     contacts: [],
   },
+  // ── Fixtures das regras de ciclo de vida (reunião 03/09/2026) ────────────
+  // Cenário: org ATIVA, zero contas, nunca teve contrato → exclusão física
+  // permitida (platform_admin). É o caso "org criada por engano".
+  {
+    id: 'org-meridiano',
+    name: 'Meridiano Log',
+    docType: 'CNPJ',
+    docNumber: '21.002.443/0001-08',
+    domain: 'meridianolog',
+    businessSegment: 'Logística',
+    activitySector: 'Transporte e Logística',
+    razaoSocial: 'Meridiano Logística Ltda',
+    qtdContas: 0,
+    qtdSolucoes: 0,
+    qtdContratos: 0,
+    country: 'Brasil',
+    state: 'Santa Catarina',
+    city: 'Itajaí',
+    zipCode: '88301-000',
+    address: 'Rua Hercílio Luz, 45',
+    complement: '',
+    officialSite: 'www.meridianolog.com.br',
+    arquitetoPAS: 'Marcelo Gomes',
+    status: 'Ativo',
+    createdAt: '12/11/2025',
+    contacts: [],
+  },
+  // Cenário: organização ativa cujas contas estão todas inativas → inativação permitida.
+  {
+    id: 'org-vega',
+    name: 'Vega Participações',
+    docType: 'CNPJ',
+    docNumber: '33.771.905/0001-51',
+    domain: 'vegapart',
+    businessSegment: 'Holding',
+    activitySector: 'Participações Societárias',
+    razaoSocial: 'Vega Participações S.A.',
+    qtdContas: 2,
+    qtdSolucoes: 0,
+    qtdContratos: 1,
+    country: 'Brasil',
+    state: 'São Paulo',
+    city: 'Campinas',
+    zipCode: '13010-111',
+    address: 'Av. Francisco Glicério, 900',
+    complement: '10º andar',
+    officialSite: 'www.vegapart.com.br',
+    arquitetoPAS: 'Marcelo Gomes',
+    status: 'Ativo',
+    createdAt: '05/09/2025',
+    contacts: [],
+  },
 ]
 
 export const accounts: Account[] = [
@@ -329,6 +381,97 @@ export const accounts: Account[] = [
     isDefault: false,
     status: 'Ativo',
     createdAt: '01/01/2026',
+  },
+  // ── Fixtures das regras de ciclo de vida (PAS-2507) ──────────────────────
+  // Cenário: contas inativas de uma org ativa → org-vega pode ser inativada.
+  {
+    id: 'acc-vega-matriz',
+    orgId: 'org-vega',
+    name: 'Vega Matriz',
+    subdomain: 'vega-matriz',
+    provisioningStatus: 'COMPLETED',
+    arquitetoPAS: 'Marcelo Gomes',
+    isDefault: true,
+    status: 'Inativo',
+    createdAt: '05/09/2025',
+  },
+  {
+    id: 'acc-vega-filial',
+    orgId: 'org-vega',
+    name: 'Vega Filial',
+    subdomain: 'vega-filial',
+    provisioningStatus: 'COMPLETED',
+    arquitetoPAS: 'Marcelo Gomes',
+    isDefault: false,
+    status: 'Inativo',
+    createdAt: '20/09/2025',
+  },
+  // Cenário: conta ATIVA que já teve contrato (inativo) e tem solução vinculada.
+  // Inativação permitida (contrato inativo não bloqueia); exclusão física NÃO —
+  // "já teve contrato" trava para sempre, sobra só inativar.
+  {
+    id: 'a1-labs',
+    orgId: '1',
+    name: 'Apple Labs',
+    subdomain: 'apple-labs',
+    provisioningStatus: 'COMPLETED',
+    arquitetoPAS: 'Marcelo Gomes',
+    isDefault: false,
+    status: 'Ativo',
+    createdAt: '02/04/2026',
+  },
+  // Cenário: conta ATIVA, nunca teve contrato, sem solução vinculada → exclusão
+  // física permitida (platform_admin). O caso Docnix/Docnix.
+  {
+    id: 'a1-piloto',
+    orgId: '1',
+    name: 'Apple Piloto',
+    subdomain: 'apple-piloto',
+    provisioningStatus: 'COMPLETED',
+    arquitetoPAS: 'Marcelo Gomes',
+    isDefault: false,
+    status: 'Ativo',
+    createdAt: '18/02/2026',
+  },
+  // Cenário: conta ATIVA cujo único contrato tem status 'Ativo' mas VENCEU por
+  // data. Prova que a data não importa — o contrato ativo bloqueia a inativação
+  // do mesmo jeito (Regra A: contrato válido = status !== 'Inativo').
+  {
+    id: 'a1-legado',
+    orgId: '1',
+    name: 'Apple Legado',
+    subdomain: 'apple-legado',
+    provisioningStatus: 'COMPLETED',
+    arquitetoPAS: 'Marcelo Gomes',
+    isDefault: false,
+    status: 'Ativo',
+    createdAt: '08/01/2025',
+  },
+  // Cenário: conta ATIVA com solução vinculada (accountId), nunca teve contrato
+  // → exclusão física bloqueada por "1 solução vinculada" (Regra 4/B).
+  {
+    id: 'a1-com-solucao',
+    orgId: '1',
+    name: 'Apple Sandbox',
+    subdomain: 'apple-sandbox',
+    provisioningStatus: 'COMPLETED',
+    arquitetoPAS: 'Marcelo Gomes',
+    isDefault: false,
+    status: 'Ativo',
+    createdAt: '20/03/2026',
+  },
+  // Cenário: conta ATIVA com usuários vinculados, nunca teve contrato, sem
+  // solução → exclusão física PERMITIDA. Prova que usuário não bloqueia (Regra 7).
+  {
+    id: 'a2-arquivo',
+    orgId: '2',
+    name: 'Santacruz Arquivo',
+    subdomain: 'santacruz-arquivo',
+    provisioningStatus: 'COMPLETED',
+    arquitetoPAS: 'Marcelo Gomes',
+    isDefault: false,
+    status: 'Ativo',
+    createdAt: '15/12/2025',
   },
 ]
 
@@ -596,6 +739,51 @@ export const solutions: Solution[] = [
     status: 'Ativo',
     createdAt: '01/01/2026',
   },
+  // ── Fixtures das regras de ciclo de vida (reunião 03/09/2026) ────────────
+  // Cenário: solução ATIVA vinculada à conta 'Apple Sandbox' (accountId), nunca
+  // esteve em contrato, tem componente. Exclusão física bloqueada por "1
+  // contrato vinculado"? Não — não tem. Por componente? Não (Regra F: componente
+  // não é filho da hierarquia). → exclusão PERMITIDA. Também é a solução que
+  // impede a exclusão da conta 'Apple Sandbox'.
+  {
+    id: 's6',
+    orgId: '1',
+    accountId: 'a1-com-solucao',
+    name: 'Apple Sandbox Core',
+    componenteIds: ['comp-1'],
+    plans: [],
+    description: 'Solução de laboratório da conta Apple Sandbox.',
+    arquitetoPAS: 'Marcelo Gomes',
+    status: 'Ativo',
+    createdAt: '20/03/2026',
+  },
+  // Cenário: solução ATIVA que já esteve num contrato (inativo) → exclusão física
+  // permanentemente indisponível, sobra só inativar. Sem componente para isolar
+  // o motivo.
+  {
+    id: 's8',
+    orgId: '1',
+    name: 'Portal Legado',
+    componenteIds: [],
+    plans: [],
+    description: 'Portal descontinuado, já contratado no passado.',
+    arquitetoPAS: 'Marcelo Gomes',
+    status: 'Ativo',
+    createdAt: '10/01/2025',
+  },
+  // Cenário: solução ATIVA, sem componente, nunca esteve em contrato → exclusão
+  // física permitida (platform_admin).
+  {
+    id: 's7',
+    orgId: '2',
+    name: 'Analytics Rascunho',
+    componenteIds: [],
+    plans: [],
+    description: 'Rascunho de solução, criado por engano.',
+    arquitetoPAS: 'Marcelo Gomes',
+    status: 'Ativo',
+    createdAt: '10/10/2025',
+  },
 ]
 
 export const contracts: Contract[] = [
@@ -784,6 +972,64 @@ export const contracts: Contract[] = [
     dataTermino: '31/12/2026',
     renovacao: 'Anual',
     status: 'Ativo',
+  },
+
+  // ── Fixtures das regras de ciclo de vida (reunião 03/09/2026) ────────────
+  // Contrato inativo da org-vega — não afeta a inativação da org (que só olha
+  // o status das contas).
+  {
+    id: 'ctr-vega-antigo',
+    orgId: 'org-vega',
+    contratante: 'Vega Matriz',
+    objetos: [
+      { solucao: 'Gestão Vega', plano: 'Corporativo', licenciamento: 'Usuário nominal: 100 usuários' },
+    ],
+    dataInicio: '01/10/2025',
+    dataTermino: '30/09/2026',
+    renovacao: 'Anual',
+    status: 'Inativo',
+  },
+  // Contrato inativo que já referenciou 'Portal Legado' — "jaTeveContrato" trava
+  // a exclusão física da solução para sempre.
+  {
+    id: 'ctr-portal-legado',
+    orgId: '1',
+    contratante: 'Apple Legado',
+    objetos: [
+      { solucao: 'Portal Legado', plano: 'Starter', licenciamento: 'Usuário nominal: 5 usuários' },
+    ],
+    dataInicio: '10/01/2024',
+    dataTermino: '09/01/2025',
+    renovacao: 'Anual',
+    status: 'Inativo',
+  },
+  // Contrato com status 'Ativo' mas vencido por data. Único contrato da conta
+  // 'Apple Legado' — bloqueia a inativação dela (status manda, data não).
+  {
+    id: 'ctr-apple-legado',
+    orgId: '1',
+    contratante: 'Apple Legado',
+    objetos: [
+      { solucao: 'Base de Conhecimento PAS', plano: 'Enterprise', licenciamento: 'Usuário nominal: 10 usuários' },
+    ],
+    dataInicio: '10/01/2025',
+    dataTermino: '09/01/2026',
+    renovacao: 'Anual',
+    status: 'Ativo',
+  },
+  // Contrato inativo da conta 'Apple Labs' — não bloqueia a inativação (status
+  // inativo), mas "jaTeveContrato" trava a exclusão física dela para sempre.
+  {
+    id: 'ctr-apple-labs',
+    orgId: '1',
+    contratante: 'Apple Labs',
+    objetos: [
+      { solucao: 'PAS Flow', plano: 'Starter', licenciamento: 'Usuário nominal: 10 usuários' },
+    ],
+    dataInicio: '02/04/2026',
+    dataTermino: '01/04/2027',
+    renovacao: 'Anual',
+    status: 'Inativo',
   },
 ]
 
@@ -1178,6 +1424,7 @@ export const accountMembrosIds: Record<string, string[]> = {
   'acc-comgas': ['usr-fernando', 'usr-marcelo-c', 'usr-neide', 'usr-leo'],
   'a1':         ['2', 'usr-pedro', 'usr-sofia', 'usr-rafael', 'usr-julia'],  // Apple: Ana + 4 membros
   'a2':         ['4', 'usr-lucas', 'usr-beatriz', 'usr-thiago'],             // Santacruz: Carla + 3 membros
+  'a2-arquivo': ['usr-lucas', 'usr-thiago'],                                 // 03/09: usuários NÃO bloqueiam exclusão (Regra 7)
 }
 
 // ── Membros de grupo — fallback local ─────────────────────────

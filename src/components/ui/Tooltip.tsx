@@ -29,19 +29,30 @@ export function Tooltip({ content, children, width = 'w-52', tabIndexed = true, 
   const show = hovered || focused
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
+  const tooltipRef = useRef<HTMLDivElement>(null)
 
   useLayoutEffect(() => {
     if (show && containerRef.current) {
       const rect = containerRef.current.getBoundingClientRect()
-      setPos({
-        top: rect.top + window.scrollY,
-        left: rect.left + window.scrollX + rect.width / 2,
-      })
+      const tip = tooltipRef.current
+      // Balão centralizado no alvo, mas preso à viewport — sem isso um alvo
+      // encostado na borda (ex.: botão no canto do rodapé de um Sheet) fica
+      // com metade do texto fora da tela. A meia-largura real só existe depois
+      // do 1º render do balão; até lá usa uma estimativa segura.
+      const meiaLargura = tip ? tip.offsetWidth / 2 : 128
+      const centro = rect.left + window.scrollX + rect.width / 2
+      const min = window.scrollX + meiaLargura + 8
+      const max = window.scrollX + window.innerWidth - meiaLargura - 8
+      const left = Math.min(Math.max(centro, min), max)
+      if (!pos || pos.top !== rect.top + window.scrollY || pos.left !== left) {
+        setPos({ top: rect.top + window.scrollY, left })
+      }
     }
-  }, [show])
+  }, [show, pos])
 
   const portalContent = show && pos && createPortal(
     <div
+      ref={tooltipRef}
       role="tooltip"
       className={`fixed bg-[#1f2937] rounded-md px-3 py-1.5 text-xs text-[#f9fafb] ${width} z-[9999] shadow-lg border border-gray-700 whitespace-normal`}
       style={{

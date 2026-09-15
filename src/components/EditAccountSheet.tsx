@@ -17,10 +17,13 @@ interface Props {
   org: Organization
   onSave: (account: Account) => void
   onUpdateContacts?: (contacts: Contact[]) => void
-  onDelete?: () => void
+  // Ciclo de vida no rodapé do Editar (definição de 03/09, ajustada em conversa
+  // posterior — as ações NÃO ficam no detail sheet). Exclusão física só aparece
+  // para entidade ATIVA (Regra 5) e só quando o pai passa `onExcluir`
+  // (platform_admin — Regra 6).
   onInativar?: () => void
-  onActivate?: () => void
-  canDelete?: boolean  // true quando não há contratos/soluções vinculados
+  onAtivar?: () => void
+  onExcluir?: () => void
 }
 
 /* ── helpers ─────────────────────────────────────────────── */
@@ -198,7 +201,7 @@ const ESTADOS = [
 
 /* ── main ─────────────────────────────────────────────────── */
 
-export function EditAccountSheet({ open, onClose, account, org, onSave, onUpdateContacts, onDelete, onInativar, onActivate, canDelete }: Props) {
+export function EditAccountSheet({ open, onClose, account, org, onSave, onUpdateContacts, onInativar, onAtivar, onExcluir }: Props) {
   const { arquitetoOptions } = useUsers()
   const { toasts, toast, dismiss } = useToast()
   const isInactive = account.status === 'Inativo'
@@ -399,25 +402,24 @@ export function EditAccountSheet({ open, onClose, account, org, onSave, onUpdate
         width="w-[640px]"
         footer={
           <>
-            {isInactive ? (
-              onActivate && (
-                <Button variant="ghost" onClick={onActivate} className="mr-auto text-green-700 hover:bg-green-50">
-                  Ativar conta
-                </Button>
-              )
-            ) : canDelete ? (
-              onDelete && (
-                <Button variant="ghost" onClick={onDelete} className="mr-auto text-[#dc2626] hover:bg-red-50">
-                  Excluir conta
-                </Button>
-              )
-            ) : (
-              onInativar && (
-                <Button variant="ghost" onClick={onInativar} className="mr-auto text-amber-600 hover:bg-amber-50">
-                  Inativar conta
-                </Button>
-              )
-            )}
+            {isInactive
+              ? onAtivar && (
+                  <Button variant="ghost" onClick={onAtivar} className="mr-auto text-green-700 hover:bg-green-50">
+                    Ativar conta
+                  </Button>
+                )
+              : <div className="mr-auto flex items-center gap-1">
+                  {onInativar && (
+                    <Button variant="ghost" onClick={onInativar} className="text-amber-600 hover:bg-amber-50">
+                      Inativar conta
+                    </Button>
+                  )}
+                  {onExcluir && (
+                    <Button variant="ghost" onClick={onExcluir} className="text-[#dc2626] hover:bg-red-50">
+                      Excluir conta
+                    </Button>
+                  )}
+                </div>}
             <Button variant="outline" onClick={handleRequestClose}>Cancelar</Button>
             {!isInactive && <Button onClick={handleSave}>Salvar</Button>}
           </>

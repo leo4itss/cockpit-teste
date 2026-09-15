@@ -11,7 +11,7 @@ import { Dialog } from './ui/Dialog'
 import { ComponenteSelector } from './ComponenteSelector'
 import { ComponenteSelecaoSheet } from './ComponenteSelecaoSheet'
 import { useToast, ToastContainer } from './ui/Toast'
-import type { Solution, Plan, TipoLicenca, Componente, Contract } from '@/types'
+import type { Solution, Plan, TipoLicenca, Componente } from '@/types'
 
 const THRESHOLD_INLINE = 5  // ≤ este valor: inline; > este valor: sheet
 
@@ -20,12 +20,13 @@ interface Props {
   onClose: () => void
   solution: Solution | null
   onSave: (solution: Solution) => void
-  onDelete?: () => void
-  onInactivate?: () => void
-  onActivate?: () => void
+  // Ciclo de vida no rodapé (03/09, sem detail sheet). Excluir só p/ ativo (Regra 5)
+  // e só quando o pai passa onExcluir (platform_admin — Regra 6).
+  onInativar?: () => void
+  onAtivar?: () => void
+  onExcluir?: () => void
   tiposLicenca: TipoLicenca[]
   componentes: Componente[]
-  contracts?: Contract[]
 }
 
 /* ── sub-components ─────────────────────────────────────── */
@@ -177,12 +178,11 @@ export function EditSolutionSheet({
   onClose,
   solution,
   onSave,
-  onDelete,
-  onInactivate,
-  onActivate,
+  onInativar,
+  onAtivar,
+  onExcluir,
   tiposLicenca,
   componentes,
-  contracts,
 }: Props) {
   const { arquitetoOptions } = useUsers()
   const { toasts, toast, dismiss } = useToast()
@@ -427,16 +427,6 @@ export function EditSolutionSheet({
   // Planos inativados = histórico de versões anteriores
   const inactivePlans = (solution.plans ?? []).filter(p => p.statusVersao === 'inativo')
 
-  // Sem contratos vinculados → pode excluir direto
-  const hasLinkedContracts = (contracts ?? []).some(ct => {
-    try {
-      const objs: Array<{ solucao: string }> = Array.isArray(ct.objetos)
-        ? ct.objetos
-        : (typeof ct.objetos === 'string' ? JSON.parse(ct.objetos) : [])
-      return objs.some(obj => obj.solucao === solution.name)
-    } catch { return false }
-  })
-
   return (
     <>
       <Sheet
@@ -446,34 +436,24 @@ export function EditSolutionSheet({
         width="w-[640px]"
         footer={
           <>
-            {isInactive ? (
-              /* Solução inativa: só permite ativar */
-              <Button
-                variant="ghost"
-                onClick={onActivate}
-                className="mr-auto text-green-700 hover:bg-green-50"
-              >
-                Ativar solução
-              </Button>
-            ) : hasLinkedContracts ? (
-              /* Tem contratos vinculados: só inativa */
-              <Button
-                variant="ghost"
-                onClick={onInactivate}
-                className="mr-auto text-amber-600 hover:bg-amber-50"
-              >
-                Inativar solução
-              </Button>
-            ) : (
-              /* Sem contratos: pode excluir permanentemente */
-              <Button
-                variant="ghost"
-                onClick={onDelete}
-                className="mr-auto text-[#dc2626] hover:bg-red-50"
-              >
-                Excluir solução
-              </Button>
-            )}
+            {isInactive
+              ? onAtivar && (
+                  <Button variant="ghost" onClick={onAtivar} className="mr-auto text-green-700 hover:bg-green-50">
+                    Ativar solução
+                  </Button>
+                )
+              : <div className="mr-auto flex items-center gap-1">
+                  {onInativar && (
+                    <Button variant="ghost" onClick={onInativar} className="text-amber-600 hover:bg-amber-50">
+                      Inativar solução
+                    </Button>
+                  )}
+                  {onExcluir && (
+                    <Button variant="ghost" onClick={onExcluir} className="text-[#dc2626] hover:bg-red-50">
+                      Excluir solução
+                    </Button>
+                  )}
+                </div>}
             <Button variant="outline" onClick={handleClose}>Cancelar</Button>
             {!isInactive && <Button onClick={handleSave}>Salvar</Button>}
           </>
