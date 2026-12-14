@@ -1,7 +1,7 @@
 import { NavLink, useNavigate } from 'react-router-dom'
-import { Building2, Users, PanelLeft, Puzzle, Network, GitFork, Globe2 } from 'lucide-react'
+import { Building2, Users, PanelLeft, Puzzle, Network, GitFork, Globe2, ScrollText } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { useIsPlatformAdmin, useIsOrgAdmin, useIsPasArchitect, useIsAccountAdmin } from '@/authz'
+import { useIsPlatformAdmin, useIsOrgAdmin, useIsPasArchitect, useIsAccountAdmin, useCanViewAuditTrail } from '@/authz'
 
 // ── Logo ITSS ─────────────────────────────────────────────────
 
@@ -94,6 +94,7 @@ export function Sidebar({ collapsed, onCollapse }: SidebarProps) {
   const showOrganizacoes = !isAccountAdminOnly   // todos exceto Account Admin puro
   const showAcessos      = !isPasArchitectOnly   // PAS Architect puro não vê Acessos
   const showComponentes  = isPlatformAdmin || isPasArchitect  // só quem gerencia componentes
+  const showAuditoria    = useCanViewAuditTrail()             // platform, org e account admin
 
   return (
     <aside
@@ -164,6 +165,16 @@ export function Sidebar({ collapsed, onCollapse }: SidebarProps) {
               <SectionLabel label="Componentes" collapsed={collapsed} />
               <div className="flex flex-col gap-1">
                 <NavItem to="/componentes" icon={Puzzle} label="Componentes" collapsed={collapsed} />
+              </div>
+            </>
+          )}
+
+          {/* ── Auditoria ── */}
+          {showAuditoria && (
+            <>
+              <SectionLabel label="Auditoria" collapsed={collapsed} />
+              <div className="flex flex-col gap-1">
+                <NavItem to="/auditoria" icon={ScrollText} label="Trilha de auditoria" collapsed={collapsed} />
               </div>
             </>
           )}

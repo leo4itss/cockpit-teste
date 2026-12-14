@@ -15,6 +15,7 @@ import { AuthContext } from '@/context/AuthContext'
 import * as engine from './engine'
 import { getInstanciaAtribuicoes, canActWithAtribuicao } from './engine'
 import { getComponenteConfig, type ComponenteTypeConfig } from './mock'
+import type { EscopoAuditoria } from '@/types'
 
 // ── Hook base ─────────────────────────────────────────────────
 
@@ -266,4 +267,26 @@ export function useCanRetrySolutionProvisioning(accountId: string, orgId: string
 export function useCanRunTenantHealthCheck(accountId: string, orgId: string): boolean {
   const { currentUser, relations } = useAuthz()
   return engine.canRunTenantHealthCheck(currentUser.id, accountId, orgId, relations)
+}
+
+// ── Trilha de auditoria ───────────────────────────────────────
+
+/**
+ * Escopo que o papel do usuário logado impõe à trilha de auditoria.
+ * Precedência: plataforma > organização > conta. Ex.: Ana é org_admin da
+ * Apple e account_admin da conta Apple — vê a organização inteira.
+ * null = sem acesso à trilha (pas_architect, member).
+ */
+export function useEscopoAuditoria(): EscopoAuditoria | null {
+  const isPlatformAdmin = useIsPlatformAdmin()
+  const orgId = useAdminOrgId()
+  const accountId = useAdminAccountId()
+  if (isPlatformAdmin) return { tipo: 'plataforma' }
+  if (orgId) return { tipo: 'organizacao', orgId }
+  if (accountId) return { tipo: 'conta', accountId }
+  return null
+}
+
+export function useCanViewAuditTrail(): boolean {
+  return useEscopoAuditoria() !== null
 }

@@ -469,3 +469,72 @@ export interface InstanciaMembroAtribuicao {
   atribuicaoId: string
   assignedAt: string
 }
+
+// ── Trilha de auditoria ──────────────────────────────────────────
+// Ver docs/prd-trilha-de-auditoria.md e docs/pitch-trilha-de-auditoria.md.
+// "Tipo de objeto" é a categoria (Documento, Artigo…); "Objeto" é o item
+// específico (o documento "POP"). Ver Q4 do PRD — termo ainda em validação.
+
+export type TipoAtorAuditoria = 'usuario' | 'solucao' | 'sistema'
+
+export interface AtorAuditoria {
+  tipo: TipoAtorAuditoria
+  id: string
+  nome: string
+  /** Só para usuários. */
+  email?: string
+  /** Para soluções e componentes de sistema: de onde a chamada veio. */
+  descricao?: string
+}
+
+export interface ObjetoAuditado {
+  tipo: string
+  id: string
+  nome: string
+}
+
+export interface EventoAuditoria {
+  id: string
+  /** ISO em UTC. Exibir sempre com formatarDataHora. */
+  ocorridoEm: string
+  /** Código técnico (ex.: docnix_documento_aprovado) e rótulo curto ("Aprovou"). */
+  acao: { codigo: string; rotulo: string }
+  /** Frase legível; `{objeto}` marca onde o nome do objeto entra em destaque. */
+  frase: string
+  ator: AtorAuditoria
+  objeto: ObjetoAuditado
+  orgId: string
+  orgNome: string
+  accountId: string
+  accountNome: string
+  /** Ausente em eventos de plataforma (ex.: Cockpit). */
+  solucao?: string
+  componente: string
+  ip?: string
+  correlationId: string
+  payload: Record<string, unknown>
+}
+
+/** Escopo que o papel do usuário logado impõe à trilha. */
+export type EscopoAuditoria =
+  | { tipo: 'plataforma' }
+  | { tipo: 'organizacao'; orgId: string }
+  | { tipo: 'conta'; accountId: string }
+
+export type UnidadePeriodo = 'horas' | 'dias' | 'semanas' | 'meses'
+
+export type PeriodoAuditoria =
+  | { modo: 'ultimos'; quantidade: number; unidade: UnidadePeriodo }
+  | { modo: 'entre'; de: string; ate: string }
+
+export interface FiltrosAuditoria {
+  periodo: PeriodoAuditoria
+  orgIds: string[]
+  accountIds: string[]
+  solucoes: string[]
+  componentes: string[]
+  acoes: string[]
+  tiposObjeto: string[]
+  objetoIds: string[]
+  atorIds: string[]
+}

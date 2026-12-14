@@ -49,6 +49,7 @@ Documentação canônica da entrega de **permissões granulares** do Cockpit —
 | Doc | Conteúdo |
 |---|---|
 | [prd-trilha-de-auditoria.md](./prd-trilha-de-auditoria.md) | PRD da Trilha de Auditoria (v0.1, rascunho) — escopo, RF/RNF, estados, contrato do evento e questões em aberto. Versão Word: [.docx](./prd_trilha-de-auditoria.docx) |
+| [pitch-trilha-de-auditoria.md](./pitch-trilha-de-auditoria.md) | Pitch Shape Up do protótipo — problema, appetite (1 semana), breadboard, sketch, rabbit holes, no-gos e escopos |
 
 ## Rodar localmente
 

@@ -17,6 +17,7 @@ import CanvasPermissoesPage from './pages/CanvasPermissoesPage'
 import CanvasOrgPage from './pages/CanvasOrgPage'
 import { InstanciaPage } from './pages/InstanciaPage'
 import { ProvisionamentoPage } from './pages/ProvisionamentoPage'
+import { AuditoriaPage } from './pages/AuditoriaPage'
 import { FigmaCaptureSession } from './components/FigmaCaptureSession'
 
 export default function App() {
@@ -39,6 +40,7 @@ export default function App() {
           <Route path="schema"       element={<SchemaVisualizerPage />} />
           <Route path="canvas"       element={<CanvasPermissoesPage />} />
           <Route path="canvas-org"   element={<CanvasOrgPage />} />
+          <Route path="auditoria"    element={<AuditoriaPage />} />
         </Route>
         <Route path="/instancia/:id" element={<InstanciaPage />} />
         <Route path="/organizacoes/:id" element={<DetailLayout />}>

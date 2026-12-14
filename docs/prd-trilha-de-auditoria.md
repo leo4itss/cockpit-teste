@@ -17,6 +17,7 @@ objeto, onde e quando.
 > Itens marcados com **[A DEFINIR]** dependem de decisão do time. As decisões já tomadas na reunião de 11/12/2026
 > estão registradas como requisitos; as que ficaram em aberto estão em [5.4](#54-questões-em-aberto).
 > Versão Word deste documento: [prd_trilha-de-auditoria.docx](./prd_trilha-de-auditoria.docx).
+> Recorte para o protótipo: [pitch-trilha-de-auditoria.md](./pitch-trilha-de-auditoria.md).
 
 ## Sumário
 
