@@ -44,6 +44,12 @@ Documentação canônica da entrega de **permissões granulares** do Cockpit —
 | [08-decisoes-e-pendencias.md](./08-decisoes-e-pendencias.md) | Decisões (DT-001/002) e pendências a validar com o River |
 | [glossario.md](./glossario.md) | Vocabulário FGA/AuthZEN — fonte de termos |
 
+### Outras features
+
+| Doc | Conteúdo |
+|---|---|
+| [prd-trilha-de-auditoria.md](./prd-trilha-de-auditoria.md) | PRD da Trilha de Auditoria (v0.1, rascunho) — escopo, RF/RNF, estados, contrato do evento e questões em aberto. Versão Word: [.docx](./prd_trilha-de-auditoria.docx) |
+
 ## Rodar localmente
 
 ```bash
