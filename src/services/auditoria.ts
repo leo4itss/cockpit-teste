@@ -244,12 +244,21 @@ function gerarEventos(agora: number): EventoAuditoria[] {
         : m.solucao === 'Atlas' ? conta.id !== 'acc-elfa'
           : true)
     const m = pick(candidatos)
-    const ator = m.ator === 'usuario' ? pick(conta.usuarios)
+    let ator = m.ator === 'usuario' ? pick(conta.usuarios)
       : m.ator === 'sistema' ? (m.componente === 'CMS' ? ATORES_SISTEMA[1] : ATORES_SISTEMA[0])
         : (m.solucao === 'DocNix' ? ATORES_SOLUCAO[0] : ATORES_SOLUCAO[1])
+    // Gestão de acessos no Cockpit é ação de administrador: o primeiro usuário
+    // de cada conta é a persona admin (Ana Lima, Carla, Marcelo, Carlos).
+    if (m.componente === 'Cockpit' && ator.tipo === 'usuario') ator = conta.usuarios[0]
     // Mais densidade nos dias recentes: o filtro padrão de 7 dias sempre tem resultado.
     const msAtras = Math.floor(Math.pow(rnd(), 1.6) * 40 * DIA) + 10 * 60_000
-    criar(m, conta, ator, objetoPara(m, conta), msAtras)
+    let objeto = objetoPara(m, conta)
+    // Ninguém convida nem promove a si mesmo.
+    if (objeto.tipo === 'Usuário' && objeto.id === ator.id) {
+      const outro = conta.usuarios[1]
+      objeto = { tipo: 'Usuário', id: outro.id, nome: outro.nome }
+    }
+    criar(m, conta, ator, objeto, msAtras)
   }
 
   return eventos.sort((a, b) => b.ocorridoEm.localeCompare(a.ocorridoEm))
@@ -369,6 +378,15 @@ export interface OpcoesFiltro {
   atores: OpcaoFiltro[]
 }
 
+/**
+ * Rótulo da ação no filtro, sem o nome do objeto: "Documento {objeto} aprovado"
+ * vira "Documento aprovado"; "{objeto} promovido…" vira "Usuário promovido…".
+ */
+function rotuloDaAcao(e: EventoAuditoria): string {
+  const semObjeto = e.frase.replace('{objeto}', '').replace(/\s+/g, ' ').trim()
+  return e.frase.startsWith('{objeto}') ? `${e.objeto.tipo} ${semObjeto}` : semObjeto
+}
+
 const GRUPO_ATOR: Record<string, string> = { usuario: 'Usuários', solucao: 'Soluções', sistema: 'Componentes de sistema' }
 
 /** Valores possíveis de cada filtro, já restritos ao escopo do papel. */
@@ -388,7 +406,7 @@ export async function carregarOpcoesFiltro(escopo: EscopoAuditoria): Promise<Opc
     componentes: unicos(eventos.map(e => ({ valor: e.componente, rotulo: e.componente, grupo: e.solucao ?? SEM_SOLUCAO }))),
     acoes: unicos(eventos.map(e => ({
       valor: e.acao.codigo,
-      rotulo: e.frase.replace('{objeto}', e.objeto.tipo.toLowerCase()).replace(/^\w/, c => c.toUpperCase()),
+      rotulo: rotuloDaAcao(e),
       grupo: e.componente,
     }))),
     tiposObjeto: unicos(eventos.map(e => ({ valor: e.objeto.tipo, rotulo: e.objeto.tipo }))),

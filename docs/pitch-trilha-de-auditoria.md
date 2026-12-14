@@ -9,6 +9,7 @@ fecha os buracos que poderiam travar a construção.
 | Data | 14/12/2026 |
 | Status | Proposta — para apostar (betting) antes de construir |
 | Base | [PRD v0.1](./prd-trilha-de-auditoria.md), reunião de 11/12/2026, prints do Log de auditoria do Jira |
+| Demonstração | [Casos de uso e cenários](./casos-de-uso-trilha-de-auditoria.md) |
 
 ---
 

@@ -18,6 +18,7 @@ objeto, onde e quando.
 > estão registradas como requisitos; as que ficaram em aberto estão em [5.4](#54-questões-em-aberto).
 > Versão Word deste documento: [prd_trilha-de-auditoria.docx](./prd_trilha-de-auditoria.docx).
 > Recorte para o protótipo: [pitch-trilha-de-auditoria.md](./pitch-trilha-de-auditoria.md).
+> Roteiros de demonstração: [casos-de-uso-trilha-de-auditoria.md](./casos-de-uso-trilha-de-auditoria.md).
 
 ## Sumário
 
